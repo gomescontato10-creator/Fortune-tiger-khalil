@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Fortune Tiger Simulator - Multiplayer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.ably.com/lib/ably.min-1.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600;800&display=swap');
+        
+        body {
+            font-family: 'Poppins', sans-serif;
+            background: radial-gradient(circle at center, #2d0a0a 0%, #000000 100%);
+            color: white;
+            overflow-x: hidden;
+        }
+
+        .gold-text {
+            background: linear-gradient(to bottom, #ffe08a 0%, #d4af37 50%, #8a6d19 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            font-weight: 800;
+        }
+
+        .slot-container {
+            perspective: 1000px;
+        }
+
+        .reel {
+            background: linear-gradient(to bottom, #1a1a1a, #333, #1a1a1a);
+            border: 2px solid #d4af37;
+            border-radius: 8px;
+            height: 300px;
+            overflow: hidden;
+            position: relative;
+        }
+
+        .reel-inner {
+            transition: transform 3s cubic-bezier(0.45, 0.05, 0.55, 0.95);
+        }
+
+        .symbol {
+            height: 100px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 3rem;
+            text-shadow: 0 0 10px rgba(212, 175, 55, 0.5);
+        }
+
+        .spinning {
+            animation: blur 0.1s infinite;
+        }
+
+        @keyframes blur {
+            0% { filter: blur(0px); }
+            50% { filter: blur(4px); }
+            100% { filter: blur(0px); }
+        }
+
+        .upgrade-card {
+            background: rgba(255, 255, 255, 0.05);
+            border-left: 4px solid #d4af37;
+            transition: all 0.3s;
+        }
+
+        .upgrade-card:hover:not(.disabled) {
+            background: rgba(255, 255, 255, 0.1);
+            transform: translateX(5px);
+        }
+
+        .chat-container {
+            height: 200px;
+            overflow-y: auto;
+            scrollbar-width: thin;
+        }
+
+        .btn-spin {
+            background: linear-gradient(135deg, #d4af37 0%, #f9d976 50%, #d4af37 100%);
+            color: #000;
+            box-shadow: 0 0 20px rgba(212, 175, 55, 0.4);
+            transition: transform 0.1s, box-shadow 0.3s;
+        }
+
+        .btn-spin:active {
+            transform: scale(0.95);
+        }
+
+        .modal {
+            background: rgba(0, 0, 0, 0.9);
+            backdrop-filter: blur(5px);
+        }
+    </style>
+</head>
+<body class="min-h-screen p-4">
+
+    <!-- LOGIN MODAL -->
+    <div id="loginModal" class="fixed inset-0 modal z-50 flex items-center justify-center">
+        <div class="bg-zinc-900 p-8 rounded-2xl border-2 border-yellow-600 w-full max-w-md shadow-2xl">
+            <h2 class="text-3xl gold-text text-center mb-6">BEM-VINDO AO TIGRINHO</h2>
+            <div class="space-y-4">
+                <input type="text" id="usernameInput" placeholder="Nome de Usuário" class="w-full bg-zinc-800 p-3 rounded-lg border border-zinc-700 text-white focus:outline-none focus:border-yellow-500">
+                <input type="password" id="passwordInput" placeholder="Senha" class="w-full bg-zinc-800 p-3 rounded-lg border border-zinc-700 text-white focus:outline-none focus:border-yellow-500">
+                <button onclick="login()" class="w-full btn-spin font-bold py-3 rounded-lg mt-4 uppercase tracking-wider">Entrar / Cadastrar</button>
+            </div>
+            <p class="text-xs text-zinc-500 mt-4 text-center">Este é um simulador. Nenhum dinheiro real é envolvido.</p>
+        </div>
+    </div>
+
+    <!-- MAIN GAME -->
+    <div id="gameContainer" class="hidden max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6">
+        
+        <!-- Sidebar Esquerda: Perfil & Leaderboard -->
+        <div class="lg:col-span-3 space-y-6">
+            <div class="bg-zinc-900/80 p-5 rounded-2xl border border-zinc-800">
+                <div class="flex items-center gap-3 mb-4">
+                    <div class="w-12 h-12 bg-yellow-600 rounded-full flex items-center justify-center font-bold text-xl" id="userAvatar">U</div>
+                    <div>
+                        <p class="text-zinc-400 text-xs">Jogador</p>
+                        <h3 id="displayName" class="font-bold text-yellow-500">User</h3>
+                    </div>
+                </div>
+                <div class="space-y-2">
+                    <div class="flex justify-between text-sm">
+                        <span>Saldo:</span>
+                        <span id="balanceText" class="text-green-400 font-bold">R$ 0,00</span>
+                    </div>
+                    <div class="flex justify-between text-sm">
+                        <span>Nível:</span>
+                        <span id="levelText" class="text-blue-400 font-bold">1</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-zinc-900/80 p-5 rounded-2xl border border-zinc-800">
+                <h4 class="gold-text mb-4 text-center underline">TOP GLOBAL</h4>
+                <div id="leaderboardList" class="space-y-3 text-sm">
+                    <p class="text-zinc-500 text-center italic">Carregando...</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Centro: Slot Machine -->
+        <div class="lg:col-span-6 space-y-6">
+            <div class="relative bg-zinc-900/90 rounded-3xl p-6 border-4 border-yellow-600 shadow-[0_0_50px_rgba(212,175,55,0.2)]">
+                <h1 class="text-center text-4xl mb-6 gold-text">FORTUNE TIGER</h1>
+                
+                <div class="grid grid-cols-3 gap-4 mb-8">
+                    <div class="reel" id="reel1"><div class="reel-inner" id="inner1"></div></div>
+                    <div class="reel" id="reel2"><div class="reel-inner" id="inner2"></div></div>
+                    <div class="reel" id="reel3"><div class="reel-inner" id="inner3"></div></div>
+                </div>
+
+                <div class="flex flex-col items-center gap-4">
+                    <div class="flex items-center gap-4 bg-zinc-800 p-2 rounded-full px-6">
+                        <button onclick="adjustBet(-10)" class="text-yellow-500 hover:text-white"><i class="fas fa-minus-circle"></i></button>
+                        <span class="text-xl font-bold">APOSTA: R$ <span id="currentBet">10.00</span></span>
+                        <button onclick="adjustBet(10)" class="text-yellow-500 hover:text-white"><i class="fas fa-plus-circle"></i></button>
+                    </div>
+                    <button id="spinBtn" onclick="spin()" class="btn-spin w-full py-6 rounded-2xl text-2xl font-black uppercase tracking-tighter">GIRAR AGORA</button>
+                </div>
+
+                <div id="winDisplay" class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 opacity-0 pointer-events-none transition-all duration-500 scale-150">
+                   <h2 class="text-6xl font-black text-yellow-400 drop-shadow-lg">BIG WIN!</h2>
+                </div>
+            </div>
+
+            <!-- Chat Global -->
+            <div class="bg-zinc-900/80 rounded-2xl border border-zinc-800 p-4">
+                <div class="chat-container mb-3 space-y-2 p-2" id="chatWindow">
+                    <div class="text-zinc-500 text-xs italic">Bem-vindo ao chat global...</div>
+                </div>
+                <div class="flex gap-2">
+                    <input type="text" id="chatInput" placeholder="Diga algo..." class="flex-1 bg-zinc-800 border-none rounded-lg p-2 text-sm focus:ring-1 ring-yellow-500 outline-none">
+                    <button onclick="sendMessage()" class="bg-yellow-600 p-2 px-4 rounded-lg text-sm font-bold">Enviar</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Sidebar Direita: Upgrades -->
+        <div class="lg:col-span-3 space-y-6">
+            <div class="bg-zinc-900/80 p-5 rounded-2xl border border-zinc-800">
+                <h4 class="gold-text mb-4 text-center">UPGRADES & SORTE</h4>
+                <div class="space-y-4" id="upgradesList">
+                    <!-- Upgrades dinâmicos -->
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        // CONFIGURAÇÕES DO ABLY
+        const ABLY_KEY = "lKPyxQ.-Y3NMA:l2M93TABy16bcJPU9vO-SYCrazVEmU4sOvyD9-4raxM";
+        let ably, channel, leaderboardChannel;
+        
+        // ESTADO DO JOGO
+        let user = {
+            username: "",
+            balance: 1000,
+            level: 1,
+            xp: 0,
+            multi: 1,
+            luck: 1
+        };
+
+        let currentBet = 10;
+        let isSpinning = false;
+        const symbols = ["🏮", "🧧", "💰", "💎", "🐯", "🍊"];
+        const symbolWeights = [10, 8, 5, 3, 1, 12]; // O Tigre (🐯) é raro, a Laranja (🍊) é comum
+
+        const upgrades = [
+            { id: 'luck', name: 'Sorte do Felino', desc: 'Aumenta chances de ganhar', cost: 500, icon: 'fa-clover', value: 0.1 },
+            { id: 'multi', name: 'Multiplicador Real', desc: 'Ganhos x2 permanentes', cost: 2000, icon: 'fa-bolt', value: 2 },
+            { id: 'xp', name: 'Mestre da Selva', desc: 'Ganha mais XP por giro', cost: 1000, icon: 'fa-star', value: 5 }
+        ];
+
+        // INICIALIZAÇÃO
+        async function login() {
+            const userIn = document.getElementById('usernameInput').value.trim();
+            const passIn = document.getElementById('passwordInput').value;
+
+            if (userIn.length < 3) return alert("Usuário muito curto!");
+
+            user.username = userIn;
+            // Simulamos um login salvando localmente
+            const saved = localStorage.getItem(`tiger_user_${userIn}`);
+            if (saved) {
+                user = JSON.parse(saved);
+            }
+
+            document.getElementById('loginModal').classList.add('hidden');
+            document.getElementById('gameContainer').classList.remove('hidden');
+            document.getElementById('displayName').innerText = user.username;
+            document.getElementById('userAvatar').innerText = user.username[0].toUpperCase();
+            
+            updateUI();
+            initMultiplayer();
+            renderUpgrades();
+        }
+
+        function initMultiplayer() {
+            ably = new Ably.Realtime(ABLY_KEY);
+            channel = ably.channels.get('global-chat');
+            leaderboardChannel = ably.channels.get('leaderboard');
+
+            // Chat
+            channel.subscribe('message', (msg) => {
+                addChatMessage(msg.data.user, msg.data.text);
+            });
+
+            // Leaderboard Listen
+            leaderboardChannel.subscribe('update', (msg) => {
+                updateLeaderboardUI(msg.data);
+            });
+
+            // Registrar presença inicial
+            broadcastScore();
+        }
+
+        function updateUI() {
+            document.getElementById('balanceText').innerText = `R$ ${user.balance.toLocaleString('pt-BR', {minimumFractionDigits: 2})}`;
+            document.getElementById('levelText').innerText = user.level;
+            document.getElementById('currentBet').innerText = currentBet.toFixed(2);
+            localStorage.setItem(`tiger_user_${user.username}`, JSON.stringify(user));
+        }
+
+        function adjustBet(amount) {
+            if (isSpinning) return;
+            currentBet = Math.max(10, currentBet + amount);
+            updateUI();
+        }
+
+        // MECÂNICA DE GIRO
+        function createReelItems(reelId) {
+            const inner = document.getElementById(`inner${reelId}`);
+            inner.innerHTML = '';
+            // Criar 30 símbolos para a animação
+            for (let i = 0; i < 30; i++) {
+                const div = document.createElement('div');
+                div.className = 'symbol';
+                div.innerText = symbols[Math.floor(Math.random() * symbols.length)];
+                inner.appendChild(div);
+            }
+        }
+
+        async function spin() {
+            if (isSpinning || user.balance < currentBet) {
+                if (user.balance < currentBet) alert("Saldo insuficiente!");
+                return;
+            }
+
+            isSpinning = true;
+            user.balance -= currentBet;
+            user.xp += 10;
+            if (user.xp >= user.level * 100) {
+                user.level++;
+                user.xp = 0;
+            }
+            updateUI();
+
+            const btn = document.getElementById('spinBtn');
+            btn.disabled = true;
+            btn.innerText = "GIRANDO...";
+
+            // Preparar Reels
+            [1, 2, 3].forEach(id => {
+                createReelItems(id);
+                const inner = document.getElementById(`inner${id}`);
+                inner.classList.add('spinning');
+                inner.style.transition = 'none';
+                inner.style.transform = 'translateY(0)';
+            });
+
+            // Simular delay de rede/servidor
+            setTimeout(() => {
+                const results = [];
+                [1, 2, 3].forEach(id => {
+                    const inner = document.getElementById(`inner${id}`);
+                    inner.classList.remove('spinning');
+                    inner.style.transition = 'transform 2.5s cubic-bezier(0.1, 0, 0.1, 1)';
+                    
+                    // Decidir resultado baseado em pesos e sorte do user
+                    const finalSymbol = getWeightedSymbol();
+                    results.push(finalSymbol);
+
+                    // Colocar o resultado na posição final (índice 27 de 30)
+                    inner.children[27].innerText = finalSymbol;
+                    const stopPos = -27 * 100;
+                    inner.style.transform = `translateY(${stopPos}px)`;
+                });
+
+                setTimeout(() => {
+                    checkWin(results);
+                    isSpinning = false;
+                    btn.disabled = false;
+                    btn.innerText = "GIRAR AGORA";
+                    broadcastScore();
+                }, 2600);
+
+            }, 100);
+        }
+
+        function getWeightedSymbol() {
+            // Modificador de sorte aumenta peso dos símbolos raros
+            let totalWeight = symbolWeights.reduce((a, b) => a + b, 0);
+            let random = Math.random() * totalWeight;
+            
+            // Simulação simples de sorte: se tiver sorte > 1, pequena chance de forçar um item bom
+            if (Math.random() < (user.luck - 1) * 0.1) return "🐯";
+
+            for (let i = 0; i < symbols.length; i++) {
+                if (random < symbolWeights[i]) return symbols[i];
+                random -= symbolWeights[i];
+            }
+            return symbols[0];
+        }
+
+        function checkWin(res) {
+            let winAmount = 0;
+            const unique = [...new Set(res)];
+
+            if (unique.length === 1) {
+                // JACKPOT (3 iguais)
+                const mults = { "🏮": 5, "🧧": 10, "💰": 20, "💎": 50, "🐯": 100, "🍊": 2 };
+                winAmount = currentBet * mults[res[0]] * user.multi;
+                showWinEffect(true);
+            } else if (unique.length === 2) {
+                // Mini win (2 iguais)
+                winAmount = currentBet * 1.5 * user.multi;
+            }
+
+            if (winAmount > 0) {
+                user.balance += winAmount;
+                updateUI();
+                if (winAmount > currentBet * 10) {
+                    channel.publish('message', { user: 'SISTEMA', text: `🔥 ${user.username} acabou de ganhar R$ ${winAmount.toFixed(2)}!` });
+                }
+            }
+        }
+
+        function showWinEffect(isBig) {
+            const display = document.getElementById('winDisplay');
+            display.style.opacity = '1';
+            display.style.scale = '1';
+            setTimeout(() => {
+                display.style.opacity = '0';
+                display.style.scale = '1.5';
+            }, 2000);
+        }
+
+        // UPGRADES
+        function renderUpgrades() {
+            const list = document.getElementById('upgradesList');
+            list.innerHTML = '';
+            upgrades.forEach(up => {
+                const div = document.createElement('div');
+                div.className = `upgrade-card p-3 rounded-lg cursor-pointer ${user.balance < up.cost ? 'opacity-50 grayscale' : ''}`;
+                div.innerHTML = `
+                    <div class="flex justify-between items-center">
+                        <div class="flex items-center gap-3">
+                            <i class="fas ${up.icon} text-yellow-500"></i>
+                            <div>
+                                <p class="font-bold text-sm">${up.name}</p>
+                                <p class="text-[10px] text-zinc-400">${up.desc}</p>
+                            </div>
+                        </div>
+                        <div class="text-right">
+                            <p class="text-xs font-bold text-green-500">R$ ${up.cost}</p>
+                        </div>
+                    </div>
+                `;
+                div.onclick = () => buyUpgrade(up);
+                list.appendChild(div);
+            });
+        }
+
+        function buyUpgrade(up) {
+            if (user.balance >= up.cost) {
+                user.balance -= up.cost;
+                if (up.id === 'luck') user.luck += up.value;
+                if (up.id === 'multi') user.multi += up.value;
+                if (up.id === 'xp') user.xp += 50; // Bônus imediato
+                
+                up.cost = Math.floor(up.cost * 1.8); // Escala de preço
+                updateUI();
+                renderUpgrades();
+            }
+        }
+
+        // MULTIPLAYER CHAT & LEADERBOARD
+        function sendMessage() {
+            const input = document.getElementById('chatInput');
+            const text = input.value.trim();
+            if (text && channel) {
+                channel.publish('message', { user: user.username, text: text });
+                input.value = '';
+            }
+        }
+
+        function addChatMessage(sender, text) {
+            const win = document.getElementById('chatWindow');
+            const div = document.createElement('div');
+            div.className = "text-sm";
+            const isSystem = sender === 'SISTEMA';
+            div.innerHTML = `<span class="${isSystem ? 'text-red-500 font-bold' : 'text-yellow-600 font-bold'}">${sender}:</span> <span class="text-zinc-200">${text}</span>`;
+            win.appendChild(div);
+            win.scrollTop = win.scrollHeight;
+        }
+
+        function broadcastScore() {
+            if (leaderboardChannel) {
+                leaderboardChannel.publish('update', { user: user.username, balance: user.balance, level: user.level });
+            }
+        }
+
+        let globalScores = {};
+        function updateLeaderboardUI(data) {
+            globalScores[data.user] = { balance: data.balance, level: data.level };
+            
+            const list = document.getElementById('leaderboardList');
+            const sorted = Object.entries(globalScores)
+                .sort((a, b) => b[1].balance - a[1].balance)
+                .slice(0, 5);
+
+            list.innerHTML = sorted.map(([name, stats], i) => `
+                <div class="flex justify-between items-center border-b border-zinc-800 pb-1">
+                    <span class="text-zinc-400">#${i+1} ${name}</span>
+                    <span class="text-yellow-500 font-mono text-xs">R$ ${stats.balance.toFixed(0)}</span>
+                </div>
+            `).join('');
+        }
+
+        // Atalhos
+        document.getElementById('chatInput').onkeypress = (e) => { if(e.key === 'Enter') sendMessage(); };
+        
+        // Loop de "Presença" para manter leaderboard vivo
+        setInterval(() => {
+            if(user.username) broadcastScore();
+        }, 10000);
+
+    </script>
+</body>
+</html>
